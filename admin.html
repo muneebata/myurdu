@@ -28,6 +28,12 @@ h2 { font-family:"Baloo 2",sans-serif; font-size:1.05rem; color:var(--teal-dark)
 .bar { height:12px; background:#f0e6c8; border-radius:999px; overflow:hidden; }
 .bar i { display:block; height:100%; background:linear-gradient(90deg,var(--teal),var(--mustard)); border-radius:999px; }
 .note { font-size:0.8rem; color:var(--muted); }
+.tabs { display:flex; gap:8px; margin:0 0 16px; }
+.tabs button { font:inherit; font-weight:700; padding:8px 16px; border-radius:999px; border:1.5px solid var(--line); background:var(--card); color:var(--teal-dark); cursor:pointer; }
+.tabs button[aria-pressed="true"] { background:var(--teal); border-color:var(--teal-dark); color:#fffdf3; }
+body.tab-indus #lq-card, body.tab-indus #qa-card { display:none; }
+.bar-row span:first-child { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.bar-row a { color:inherit; }
 .priv { background:#eef3e2; border:1px solid #c9d8ab; border-radius:12px; padding:9px 12px; font-size:0.82rem; color:#55703a; margin-bottom:16px; }
 
   .d5-day { font: inherit; font-size: .85rem; padding: 5px 12px; border-radius: 99px; border: 2px solid #cfc4a5; background: #fff; cursor: pointer; }
@@ -60,7 +66,12 @@ h2 { font-family:"Baloo 2",sans-serif; font-size:1.05rem; color:var(--teal-dark)
   </div>
 
   <div id="dash" hidden>
+    <nav class="tabs" aria-label="Site">
+      <button type="button" data-tab="urdu" aria-pressed="true" onclick="showTab('urdu')">Urdu Ustaadh</button>
+      <button type="button" data-tab="indus" aria-pressed="false" onclick="showTab('indus')">Indus Maps</button>
+    </nav>
     <div class="priv">🔒 Superuser-only view. Aggregates first; the account roster at the bottom shows emails and learner names to you alone, nothing here is ever public.</div>
+    <div id="tab-urdu">
     <h2 style="margin-top:0">Daily visitors</h2>
     <div class="tiles" id="visit-tiles"></div>
     <div id="visit-chart" style="margin-top:10px"></div>
@@ -86,6 +97,24 @@ h2 { font-family:"Baloo 2",sans-serif; font-size:1.05rem; color:var(--teal-dark)
       <table id="roster" style="width:100%; border-collapse:collapse; font-size:0.85rem"></table>
     </div>
     <p class="note" style="margin-top:20px">The account tiles cover signed-in users; the Daily Visitors counter at the top covers everyone, account or not. For the richer view, referrers, countries, top pages, your <a href="https://dash.cloudflare.com/" target="_blank" rel="noopener">Cloudflare Web Analytics dashboard</a> (already enabled) has it, cookieless and free.</p>
+    </div>
+
+    <div id="tab-indus" hidden>
+      <h2 style="margin-top:0">Daily visitors · <a href="https://indusmaps.org/" target="_blank" rel="noopener">indusmaps.org</a></h2>
+      <div class="tiles" id="in-tiles"><p class="note">Loading…</p></div>
+      <div id="in-chart" style="margin-top:10px"></div>
+      <p class="note">One tick per device per day, sent from the first page seen that day. Stored: the date, the landing page, the referring site's name, phone/tablet/computer, the browser's time zone and whether the device had been counted before. No IPs, no cookies, nothing personal. Ad blockers rarely stop it, so it runs higher than Cloudflare.</p>
+      <h2>Where they came from <span class="note">last 30 days</span></h2>
+      <div id="in-from"></div>
+      <h2>Phone, tablet or computer <span class="note">last 30 days</span></h2>
+      <div id="in-device"></div>
+      <h2>Rough region <span class="note">the browser's time zone, last 30 days</span></h2>
+      <div id="in-tz"></div>
+      <h2>Landing pages <span class="note">last 30 days</span></h2>
+      <div id="in-pages"></div>
+      <h2>What people opened <span class="note">devices that opened each, last 30 days; each counted once a day per device</span></h2>
+      <div id="in-opens"></div>
+    </div>
   </div>
 </div>
 
@@ -131,6 +160,9 @@ async function login() {
     token = (await res.json()).token;
     document.getElementById("login-card").hidden = true;
     document.getElementById("dash").hidden = false;
+    let tab = location.hash === "#indus" ? "indus" : "urdu";
+    try { if (location.hash !== "#urdu" && localStorage.getItem("admin-tab") === "indus") tab = "indus"; } catch (_) {}
+    showTab(tab);
     await loadStats();
   } catch (e) {
     err.textContent = e.message;
@@ -205,6 +237,132 @@ async function loadPlays() {
   document.getElementById("play-chart").innerHTML = `<p class="note" style="margin:0 0 6px">All game plays, last 14 days</p>` + days.map((d) =>
     `<div class="bar-row"><span>${d.slice(5)}</span><div class="bar"><i style="width:${((byDay[d] || 0) / maxV) * 100}%"></i></div><span>${byDay[d] || 0}</span></div>`
   ).join("");
+}
+
+// ── Indus Maps tab: indus_visits and indus_opens, written by indusmaps.org/count.js ──
+let indusLoaded = false;
+function showTab(t) {
+  document.querySelectorAll(".tabs button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.tab === t)));
+  document.getElementById("tab-urdu").hidden = t !== "urdu";
+  document.getElementById("tab-indus").hidden = t !== "indus";
+  document.body.classList.toggle("tab-indus", t === "indus");
+  try { localStorage.setItem("admin-tab", t); } catch (_) {}
+  if (t === "indus" && !indusLoaded) {
+    indusLoaded = true;
+    loadIndus().catch(() => {
+      indusLoaded = false;
+      document.getElementById("in-tiles").innerHTML = '<p class="note">Indus Maps counter not reachable yet (are the indus_visits and indus_opens collections deployed?).</p>';
+    });
+  }
+}
+
+const escI = (t) => String(t ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const dayKeyI = (offset) => {
+  const d = new Date(Date.now() - offset * 86400000);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
+
+async function fetchSince(collection, fields, since) {
+  const items = [];
+  const filter = encodeURIComponent(`day>="${since}"`);
+  for (let page = 1; page <= 60; page++) {
+    const d = await api(`/api/collections/${collection}/records?perPage=500&page=${page}&fields=${fields}&filter=${filter}`);
+    items.push(...d.items);
+    if (page >= d.totalPages) break;
+  }
+  return items;
+}
+
+// rows: [[label html, n]], largest first
+function bars(rows, empty, limit) {
+  rows = rows.slice().sort((a, b) => b[1] - a[1]).slice(0, limit || 12);
+  if (!rows.length) return `<p class="note">${empty || "Nothing yet."}</p>`;
+  const max = Math.max(...rows.map((r) => r[1]), 1);
+  return rows.map(([label, n]) =>
+    `<div class="bar-row"><span>${label}</span><div class="bar"><i style="width:${(n / max) * 100}%"></i></div><span>${n}</span></div>`
+  ).join("");
+}
+function tally(rows, key) {
+  const t = {};
+  rows.forEach((r) => { const k = key(r); if (k != null) t[k] = (t[k] || 0) + 1; });
+  return t;
+}
+
+function sourceName(h) {
+  if (!h) return "Direct, an app, or a saved link";
+  if (/(^|\.)linkedin\.com$|^lnkd\.in$|linkedin/.test(h)) return "LinkedIn";
+  if (/(^|\.)google\./.test(h) || h === "com.google.android.gm" || h === "com.google.android.googlequicksearchbox") return "Google";
+  if (/(^|\.)bing\.com$/.test(h)) return "Bing";
+  if (/duckduckgo/.test(h)) return "DuckDuckGo";
+  if (/(^|\.)facebook\.com$|^fb\.me$|facebook/.test(h)) return "Facebook";
+  if (/instagram/.test(h)) return "Instagram";
+  if (h === "t.co" || /(^|\.)x\.com$|twitter/.test(h)) return "X (Twitter)";
+  if (/reddit/.test(h)) return "Reddit";
+  if (/myurdu\.org$/.test(h)) return "Urdu Ustaadh (myurdu.org)";
+  if (/chatgpt|openai|claude\.ai|perplexity/.test(h)) return "An AI assistant (" + h + ")";
+  return h;
+}
+function tzName(tz) {
+  if (!tz) return "Unknown";
+  const parts = tz.split("/");
+  const place = parts[parts.length - 1].replace(/_/g, " ");
+  return parts.length > 1 ? `${place} <span class="note">(${escI(parts[0])})</span>` : escI(place);
+}
+const KINDS = [
+  ["legend", "Legends"], ["site", "Cities"], ["partner", "Far lands"], ["trade", "Later trade routes"], ["era", "Trade eras"],
+  ["history", "World history journeys"], ["nature", "Nature"], ["layer", "Layers switched on"], ["sky", "Night sky"],
+  ["museum", "Museum cabinet"], ["object", "Museum objects"], ["ref", "Reference panels"], ["games", "Games menu"], ["game", "Games played"],
+  ["page", "Story and section pages (direct)"],
+];
+function itemLabel(kind, item) {
+  const pretty = escI(item.replace(/^.*\//, "").replace(/[-_]/g, " ").replace(/^./, (c) => c.toUpperCase()));
+  const href = kind === "legend" || kind === "site" || kind === "partner" || kind === "history" ? `https://indusmaps.org/#${item}`
+    : kind === "trade" ? `https://indusmaps.org/#trade/${item}`
+    : kind === "page" ? `https://indusmaps.org/${item}/` : null;
+  return href ? `<a href="${escI(href)}" target="_blank" rel="noopener" title="${escI(item)}">${pretty}</a>` : `<span title="${escI(item)}">${pretty}</span>`;
+}
+
+async function loadIndus() {
+  const since = dayKeyI(29);
+  const [visits, opens] = await Promise.all([
+    fetchSince("indus_visits", "day,page,from,device,tz,returning", since),
+    fetchSince("indus_opens", "day,kind,item", since),
+  ]);
+  const byDay = tally(visits, (r) => r.day);
+  const sum = (n) => Array.from({ length: n }, (_, i) => byDay[dayKeyI(i)] || 0).reduce((a, b) => a + b, 0);
+  const ret = visits.filter((r) => r.returning).length;
+  document.getElementById("in-tiles").innerHTML = [
+    [byDay[dayKeyI(0)] || 0, "visitors today"],
+    [sum(7), "last 7 days"],
+    [sum(30), "last 30 days"],
+    [visits.length ? Math.round((ret / visits.length) * 100) + "%" : "–", "of visits in 30 days were return visits"],
+  ].map(([n, l]) => `<div class="tile"><b>${n}</b><span>${l}</span></div>`).join("");
+  const days = Array.from({ length: 30 }, (_, i) => dayKeyI(29 - i));
+  const maxV = Math.max(...days.map((d) => byDay[d] || 0), 1);
+  document.getElementById("in-chart").innerHTML = days.map((d) =>
+    `<div class="bar-row"><span>${d.slice(5)}</span><div class="bar"><i style="width:${((byDay[d] || 0) / maxV) * 100}%"></i></div><span>${byDay[d] || 0}</span></div>`
+  ).join("");
+
+  const from = tally(visits, (r) => sourceName(r.from));
+  document.getElementById("in-from").innerHTML = bars(Object.entries(from).map(([k, n]) => [escI(k), n]), "No visits yet.");
+  const dev = tally(visits, (r) => r.device);
+  document.getElementById("in-device").innerHTML = bars(Object.entries(dev).map(([k, n]) => [escI(k), n]), "No visits yet.");
+  const tz = tally(visits, (r) => r.tz || "");
+  document.getElementById("in-tz").innerHTML = bars(Object.entries(tz).map(([k, n]) => [tzName(k), n]), "No visits yet.", 15);
+  const pages = tally(visits, (r) => r.page);
+  document.getElementById("in-pages").innerHTML = bars(Object.entries(pages).map(([k, n]) =>
+    [`<a href="https://indusmaps.org${escI(k)}" target="_blank" rel="noopener">${k === "/" ? "The map" : escI(k)}</a>`, n]), "No visits yet.");
+
+  const groups = {};
+  opens.forEach((r) => { (groups[r.kind] = groups[r.kind] || {})[r.item] = (groups[r.kind][r.item] || 0) + 1; });
+  const known = new Set(KINDS.map((k) => k[0]));
+  const order = KINDS.concat(Object.keys(groups).filter((k) => !known.has(k)).map((k) => [k, k]));
+  const html = order.filter(([k]) => groups[k]).map(([k, title]) => {
+    const total = Object.values(groups[k]).reduce((a, b) => a + b, 0);
+    return `<h3 style="font-size:.92rem; margin:16px 0 6px">${escI(title)} <span class="note">${total} opens</span></h3>` +
+      bars(Object.entries(groups[k]).map(([item, n]) => [itemLabel(k, item), n]), "", 10);
+  }).join("");
+  document.getElementById("in-opens").innerHTML = html || '<p class="note">Nothing opened yet.</p>';
 }
 
 async function loadStats() {
@@ -349,10 +507,10 @@ async function loadStats() {
   <h2>🎧 Audio spot-check <span class="note">the shortest clips are the likeliest to be mispronounced (the jīm lesson). Tap ▶, flag anything that sounds wrong.</span></h2>
   <div id="qa-list" class="note">Loading clip list…</div>
 </div>
-<script src="data.js?v=202611191308"></script>
-<script src="speech.js?v=202611191308"></script>
+<script src="data.js?v=202612072112"></script>
+<script src="speech.js?v=202612072112"></script>
 <script>window.MYURDU_NO_BOOT = true;</script>
-<script src="app.js?v=202611191308"></script>
+<script src="app.js?v=202612072112"></script>
 <script>
 // Aaj Ka Paanch preview. app.js is loaded above purely for its dealer
 // (MYURDU_NO_BOOT keeps it from rendering the app or counting a visit),
